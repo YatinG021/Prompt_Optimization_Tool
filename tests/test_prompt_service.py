@@ -1,3 +1,8 @@
+"""Unit tests for PromptService workflow orchestrator.
+
+Tests end-to-end multi-agent prompt optimization execution using a fake LLM provider.
+"""
+
 from __future__ import annotations
 
 from openai_prompt_optimizer.config.settings import AppSettings
@@ -6,10 +11,13 @@ from openai_prompt_optimizer.services.prompt_service import PromptService
 
 
 class FakeProvider(BaseLLMProvider):
+    """Mock LLM provider adapter for testing prompt service execution without external API calls."""
+
     provider_name = "Fake"
     model_name = "fake-model"
 
     def _complete(self, *, system_prompt: str, user_prompt: str) -> str:
+        """Return pre-canned JSON responses based on system prompt intent."""
         if "reasoning" in system_prompt.lower():
             return (
                 '{"reasoning": "The prompt was improved by adding a clear role, focused task, '
@@ -25,11 +33,15 @@ class FakeProvider(BaseLLMProvider):
 
 
 class FakeProviderFactory:
+    """Mock ProviderFactory returning FakeProvider instance."""
+
     def create(self, provider_choice):  # noqa: ANN001
+        """Create and return mock FakeProvider instance."""
         return FakeProvider()
 
 
 def test_prompt_service_runs_agent_workflow() -> None:
+    """Verify that PromptService successfully completes agent workflow and produces valid response."""
     service = PromptService(
         settings=AppSettings(max_validation_retries=2),
         provider_factory=FakeProviderFactory(),  # type: ignore[arg-type]

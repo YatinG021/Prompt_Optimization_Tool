@@ -1,6 +1,13 @@
+"""System and user prompt templates for Prompt Optimization and Reasoning agents.
+
+This module stores raw prompt template constants formatted by BaseLLMProvider when
+submitting completion requests to LLM APIs.
+"""
+
 from __future__ import annotations
 
 
+# System instruction given to LLM for prompt optimization requests
 OPTIMIZER_SYSTEM_PROMPT = """
 You are a world-class prompt optimization agent.
 Your job is to transform ordinary user prompts into clear, structured,
@@ -11,6 +18,7 @@ Return only valid JSON with this exact shape:
 """.strip()
 
 
+# User prompt template containing contextual details and framework guidelines
 BASE_OPTIMIZATION_PROMPT = """
 Optimize the user's prompt using this universal prompt-engineering framework.
 
@@ -49,6 +57,7 @@ Make the final optimized prompt ready to paste into ChatGPT, Claude, Gemini, Dee
 """.strip()
 
 
+# System instruction given to LLM for generating prompt improvement explanation
 REASONING_SYSTEM_PROMPT = """
 You are a concise explanation agent.
 Explain prompt improvements in simple non-technical language.
@@ -58,6 +67,7 @@ Return only valid JSON with this exact shape:
 """.strip()
 
 
+# User prompt template for asking LLM to explain why the prompt was improved
 REASONING_USER_PROMPT = """
 Original prompt:
 {ORIGINAL_PROMPT}
