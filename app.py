@@ -1,29 +1,24 @@
-"""Streamlit entry point: wires UI components to the PromptService pipeline."""
+"""Streamlit UI (local). Run with:  streamlit run app.py"""
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
+import html
+import json
+from dataclasses import asdict
+from datetime import datetime
 
 import streamlit as st
 
-# Allow `streamlit run openai_prompt_optimizer/app.py` from the parent folder.
-ROOT_DIR = Path(__file__).resolve().parent.parent
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-
-from openai_prompt_optimizer.config.settings import get_settings  # noqa: E402
-from openai_prompt_optimizer.providers.base_provider import ProviderError  # noqa: E402
-from openai_prompt_optimizer.providers.provider_factory import ProviderFactory  # noqa: E402
-from openai_prompt_optimizer.services.export_service import ExportService  # noqa: E402
-from openai_prompt_optimizer.services.history_service import HistoryService  # noqa: E402
-from openai_prompt_optimizer.services.prompt_service import PromptService  # noqa: E402
-from openai_prompt_optimizer.ui.input_panel import render_input_panel  # noqa: E402
-from openai_prompt_optimizer.ui.output_panel import render_output_panel  # noqa: E402
-from openai_prompt_optimizer.ui.sidebar_history import render_sidebar_history  # noqa: E402
-from openai_prompt_optimizer.utils.logger import configure_logging  # noqa: E402
+from llm import PROVIDERS, LLMError, available_providers
+from pipeline import optimize
 
 st.set_page_config(page_title="Prompt Optimizer", page_icon="✨", layout="wide")
+
+EXAMPLES = {
+    "Email": "Write a product launch email for our AI notes app aimed at startup founders.",
+    "Code": "Build a Python FastAPI endpoint that uploads a CSV and returns summary stats.",
+    "Resume": "Improve my resume bullet points for a data analyst job.",
+}
 
 CSS = """
 <style>
@@ -32,8 +27,8 @@ CSS = """
         color: #fff; border-radius: 14px; padding: 26px 30px; margin-bottom: 20px; }
 .hero h1 { color: #fff; font-size: 2rem; margin: 0 0 4px; padding: 0; }
 .hero p { margin: 0 0 12px; opacity: .9; }
-.hero .flow span { display: inline-block; background: rgba(255,255,255,.18); border-radius: 999px;
-                   padding: 3px 11px; margin: 2px 4px 2px 0; font-size: .8rem; }
+.hero span { display: inline-block; background: rgba(255,255,255,.18); border-radius: 999px;
+             padding: 3px 11px; margin: 2px 4px 2px 0; font-size: .8rem; }
 .keys { margin: -6px 0 10px; font-size: .8rem; }
 .key { border-radius: 999px; padding: 2px 9px; margin-right: 6px; border: 1px solid; }
 .key.on { color: #16a34a; border-color: rgba(22,163,74,.4); background: rgba(22,163,74,.08); }
@@ -44,71 +39,125 @@ CSS = """
          border-radius: 12px; }
 [data-testid="stMetricValue"] { font-size: 1.15rem; }
 </style>
-"""
-
-HERO = """
 <div class="hero">
   <h1>✨ Prompt Optimizer</h1>
   <p>Turn rough ideas into structured, high-performing prompts for any LLM.</p>
-  <div class="flow"><span>1 · Analyze</span><span>2 · Optimize</span><span>3 · Validate</span>
-  <span>4 · Explain</span><span>5 · Export</span></div>
+  <span>1 · Categorize</span><span>2 · Optimize</span><span>3 · Validate</span>
+  <span>4 · Explain</span><span>5 · Export</span>
 </div>
 """
 
 
-@st.cache_resource
-def get_services() -> tuple[PromptService, HistoryService, ExportService, ProviderFactory]:
-    configure_logging()
-    settings = get_settings()
-    factory = ProviderFactory(settings)
-    return (
-        PromptService(settings=settings, provider_factory=factory),
-        HistoryService(settings.max_history_items),
-        ExportService(),
-        factory,
+def set_prompt(text: str) -> None:
+    st.session_state.prompt = text
+
+
+def clear() -> None:
+    st.session_state.update(prompt="", result=None, original="")
+
+
+def input_panel() -> tuple[str, str, bool]:
+    st.markdown("#### ✍️ Your prompt")
+    provider = st.selectbox("LLM provider", ["Auto", *PROVIDERS],
+                            help="Auto uses the first provider with an API key: OpenAI → Anthropic → Gemini.")
+    ready = available_providers()
+    badges = "".join(
+        f"<span class='key {'on' if p in ready else 'off'}'>{'●' if p in ready else '○'} {p}</span>"
+        for p in PROVIDERS
     )
+    st.markdown(f"<div class='keys'>{badges}</div>", unsafe_allow_html=True)
+
+    prompt = st.text_area("Prompt", key="prompt", height=240, label_visibility="collapsed",
+                          placeholder="Describe what you want the AI to do…")
+    st.caption(f"{len(prompt.split())} words · {len(prompt)} characters")
+
+    st.caption("Try an example:")
+    for col, (label, text) in zip(st.columns(len(EXAMPLES)), EXAMPLES.items()):
+        col.button(label, on_click=set_prompt, args=(text,), use_container_width=True)
+
+    go, reset = st.columns([2, 1])
+    clicked = go.button("✨ Optimize Prompt", type="primary", use_container_width=True,
+                        disabled=not prompt.strip())
+    reset.button("Clear", on_click=clear, use_container_width=True)
+    return prompt, provider, clicked
 
 
-def clear_input() -> None:
-    st.session_state.update(user_prompt="", result=None, result_prompt="")
+def output_panel() -> None:
+    st.markdown("#### 🚀 Optimized result")
+    result, original = st.session_state.result, st.session_state.original
+    if result is None:
+        st.markdown("<div class='empty'>Your optimized prompt will appear here.<br>"
+                    "Pick a provider, write a prompt, and hit <b>Optimize</b>.</div>", unsafe_allow_html=True)
+        return
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Category", result.category)
+    c2.metric("Provider", result.provider, result.model, delta_color="off")
+    c3.metric("Validation", "✅ Passed" if result.passed_validation else "⚠️ Best effort",
+              f"{result.attempts} attempt{'s' * (result.attempts > 1)}", delta_color="off")
+
+    tab1, tab2 = st.tabs(["Optimized prompt", "Before vs after"])
+    tab1.code(result.optimized_prompt, language="markdown", wrap_lines=True)
+    before, after = tab2.columns(2)
+    before.caption(f"Before · {len(original.split())} words")
+    before.code(original, language="markdown", wrap_lines=True)
+    after.caption(f"After · {len(result.optimized_prompt.split())} words")
+    after.code(result.optimized_prompt, language="markdown", wrap_lines=True)
+
+    st.markdown(f"<div class='reasoning'><b>💡 Why it's better</b><br>{html.escape(result.reasoning)}</div>",
+                unsafe_allow_html=True)
+
+    stamp = f"{datetime.now():%Y%m%d_%H%M%S}"
+    txt, js = st.columns(2)
+    txt.download_button("⬇️ Download TXT", result.optimized_prompt, f"optimized_prompt_{stamp}.txt",
+                        use_container_width=True)
+    js.download_button("⬇️ Download JSON", json.dumps(asdict(result), indent=2), f"optimized_prompt_{stamp}.json",
+                       mime="application/json", use_container_width=True)
+
+
+def history_sidebar() -> None:
+    with st.sidebar:
+        st.markdown("### 🕘 History")
+        if not st.session_state.history:
+            st.caption("Your last 5 optimized prompts will appear here.")
+            return
+        for item in st.session_state.history:
+            with st.expander(f"{item['category']} · {item['time']}"):
+                st.caption(item["original"][:90])
+                st.code(item["optimized"], language="markdown", wrap_lines=True)
+        if st.button("Clear history", use_container_width=True):
+            st.session_state.history = []
+            st.rerun()
 
 
 def main() -> None:
-    for key, default in {"user_prompt": "", "result": None, "result_prompt": "", "history": []}.items():
+    for key, default in {"prompt": "", "result": None, "original": "", "history": []}.items():
         st.session_state.setdefault(key, default)
-
-    prompt_service, history_service, export_service, factory = get_services()
-    st.markdown(CSS + HERO, unsafe_allow_html=True)
+    st.markdown(CSS, unsafe_allow_html=True)
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True):
-        prompt, provider_choice, optimize_clicked = render_input_panel(clear_input, factory.available())
+        prompt, provider, clicked = input_panel()
 
-    if optimize_clicked:
+    if clicked:
         with left, st.status("Agents at work…", expanded=True) as status:
             try:
-                result = prompt_service.optimize(prompt=prompt, provider_choice=provider_choice, on_step=st.write)
-                st.session_state.update(result=result, result_prompt=prompt)
-                st.session_state.history = history_service.add_item(
-                    st.session_state.history,
-                    original_prompt=prompt,
-                    category=result.category,
-                    optimized_prompt=result.optimized_prompt,
-                )
+                result = optimize(prompt, provider, on_step=st.write)
+                st.session_state.update(result=result, original=prompt)
+                st.session_state.history = [
+                    {"category": result.category, "time": f"{datetime.now():%H:%M}",
+                     "original": prompt, "optimized": result.optimized_prompt},
+                    *st.session_state.history,
+                ][:5]
                 status.update(label="Done", state="complete", expanded=False)
-            except (ProviderError, ValueError) as exc:
+            except (LLMError, ValueError) as exc:
                 status.update(label="Failed", state="error")
                 st.error(str(exc))
-            except Exception as exc:  # noqa: BLE001
-                status.update(label="Failed", state="error")
-                st.error(f"Unexpected error: {exc}")
 
     with right, st.container(border=True):
-        render_output_panel(st.session_state.result, st.session_state.result_prompt, export_service)
+        output_panel()
 
-    # Rendered last so a run that just finished already appears in the list.
-    render_sidebar_history(st.session_state.history)
+    history_sidebar()  # last, so a run that just finished shows up immediately
 
 
-if __name__ == "__main__":
-    main()
+main()
