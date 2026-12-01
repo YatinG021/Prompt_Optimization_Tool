@@ -24,10 +24,11 @@ API_KEYS = {
 MODELS = {
     "OpenAI": os.getenv("OPENAI_MODEL", "gpt-4o"),
     "Anthropic": os.getenv("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
-    "Gemini": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+    "Gemini": os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
 }
 # If the chosen Gemini model is overloaded (503) or retired (404), try these next.
-GEMINI_FALLBACKS = ["gemini-2.5-flash", "gemini-2.0-flash"]
+# "-latest" aliases always point to Google's current model, so they don't get retired.
+GEMINI_FALLBACKS = ["gemini-flash-lite-latest", "gemini-flash-latest"]
 TIMEOUT_SECONDS = 60
 
 
