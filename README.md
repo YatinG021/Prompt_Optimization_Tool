@@ -1,155 +1,79 @@
-# Prompt Optimizer Tool
+# ✨ Prompt Optimizer
 
-A clean, agent-based Streamlit application that analyzes, optimizes, validates, explains, stores, and exports improved prompts using provider-independent LLM adapters.
+A Streamlit app that turns a rough prompt into a structured, high-quality prompt using a small pipeline of agents. Works with **OpenAI**, **Anthropic** or **Google Gemini**.
 
-## Architecture Diagram
+**What you get:** the detected category, the optimized prompt, a before/after comparison, a short explanation of what improved, and TXT/JSON export. The last 5 runs stay in the sidebar.
 
-```mermaid
-flowchart LR
-    UI["Streamlit UI"] --> PS["PromptService"]
-    PS --> A["Prompt Category Analyzer Agent"]
-    PS --> O["Prompt Optimization Agent"]
-    PS --> V["Validation Agent"]
-    PS --> R["Reasoning Agent"]
-    PS --> OUT["Response Agent"]
-    O --> P["Provider Interface"]
-    R --> P
-    P --> OPENAI["OpenAI Provider"]
-    P --> ANTHROPIC["Anthropic Provider"]
-    P --> GEMINI["Gemini Provider"]
-    PS --> H["HistoryService"]
-    OUT --> E["ExportService"]
-```
-
-## Agent Interaction Flow
+## Execution flow
 
 ```mermaid
 flowchart TD
-    START["User enters prompt"] --> CAT["Analyzer Agent detects category"]
-    CAT --> OPT["Optimization Agent calls selected LLM provider"]
-    OPT --> VAL["Validation Agent checks optimized prompt"]
-    VAL -->|VALID| REASON["Reasoning Agent explains improvements"]
-    VAL -->|REGENERATE, max 2 retries| OPT
-    REASON --> RESP["Response Agent prepares final output"]
-    RESP --> UI["Display results, save history, export"]
+    U([User enters prompt<br/>and picks a provider]) --> APP[app.py<br/>Streamlit UI]
+    APP --> PS[PromptService.optimize]
+    PS --> E{Prompt empty?}
+    E -- yes --> ERR1[/Show error/]
+    E -- no --> PF[ProviderFactory.create]
+    PF --> K{Provider choice}
+    K -- OpenAI / Anthropic / Gemini --> P[Selected provider]
+    K -- Auto Select --> AUTO[First provider with an API key<br/>OpenAI → Anthropic → Gemini]
+    AUTO --> P
+    AUTO -. no keys .-> ERR2[/ProviderError shown in UI/]
+    P --> AN[Analyzer Agent<br/>keyword-based category, no LLM call]
+    AN --> OPT[Optimizer Agent<br/>LLM call → optimized_prompt JSON]
+    OPT --> VAL{Validation Agent<br/>role · structure · constraints<br/>output format · length}
+    VAL -- REGENERATE<br/>and retries left --> FB[Add validation feedback<br/>to context] --> OPT
+    VAL -- VALID or retries used up --> RS[Reasoning Agent<br/>LLM call → 50-word explanation<br/>static fallback on failure]
+    RS --> RA[Response Agent<br/>builds FinalResponse]
+    RA --> HS[HistoryService<br/>keep last 5 runs]
+    RA --> OUT[Output panel<br/>metrics · prompt · before/after · reasoning]
+    OUT --> EX[ExportService<br/>TXT / JSON download]
 ```
 
-## Sequence Diagram
+A run makes **2–4 LLM calls**: 1–3 optimize calls (one per attempt) plus 1 reasoning call. Gemini also retries busy errors (429/503) with backoff and moves through a fallback model list.
 
-```mermaid
-sequenceDiagram
-    participant User
-    participant UI as Streamlit UI
-    participant Service as PromptService
-    participant Analyzer as Analyzer Agent
-    participant Optimizer as Optimization Agent
-    participant Provider as LLM Provider
-    participant Validator as Validation Agent
-    participant Reasoner as Reasoning Agent
-    participant Response as Response Agent
+## Architecture
 
-    User->>UI: Enter prompt and click Optimize
-    UI->>Service: optimize(prompt, provider_choice)
-    Service->>Analyzer: run(prompt)
-    Analyzer-->>Service: category
-    Service->>Optimizer: run(context)
-    Optimizer->>Provider: optimize_prompt(...)
-    Provider-->>Optimizer: optimized_prompt
-    Optimizer-->>Service: draft
-    Service->>Validator: run(optimized_prompt)
-    alt Regenerate
-        Validator-->>Service: feedback
-        Service->>Optimizer: run(context + feedback)
-    end
-    Service->>Reasoner: run(original, optimized)
-    Reasoner->>Provider: generate_reasoning(...)
-    Provider-->>Reasoner: reasoning
-    Service->>Response: run(...)
-    Response-->>UI: final result
-    UI-->>User: Display optimized prompt
-```
+| Layer | Folder | Responsibility |
+|---|---|---|
+| UI | `app.py`, `ui/` | Layout, input, results, history sidebar, live progress |
+| Services | `services/` | `PromptService` runs the pipeline; history and export helpers |
+| Agents | `agents/` | Analyzer, Optimizer, Validation, Reasoning, Response. They don't depend on any one provider |
+| Providers | `providers/` | `BaseLLMProvider` handles prompt formatting and JSON parsing; each adapter only implements `_complete()` |
+| Config & data | `config/`, `schemas.py`, `utils/` | Env settings, prompt templates, Pydantic models, helpers |
 
-## Project Structure
+To add a provider, subclass `BaseLLMProvider`, implement `_complete()`, and register it in `PROVIDERS` in `provider_factory.py`.
 
-```text
-openai_prompt_optimizer/
-├── app.py
-├── agents/
-│   ├── analyzer_agent.py
-│   ├── optimizer_agent.py
-│   ├── validation_agent.py
-│   ├── response_agent.py
-│   └── reasoning_agent.py
-├── providers/
-│   ├── base_provider.py
-│   ├── openai_provider.py
-│   ├── anthropic_provider.py
-│   ├── gemini_provider.py
-│   └── provider_factory.py
-├── services/
-│   ├── history_service.py
-│   ├── export_service.py
-│   └── prompt_service.py
-├── ui/
-│   ├── input_panel.py
-│   ├── output_panel.py
-│   └── sidebar_history.py
-├── config/
-│   ├── settings.py
-│   └── prompts.py
-├── utils/
-│   ├── helpers.py
-│   └── logger.py
-├── tests/
-├── schemas.py
-├── requirements.txt
-└── README.md
-```
-
-## Environment Variables
-
-Create a `.env` file or export variables in your shell:
+## Setup
 
 ```bash
-OPENAI_API_KEY=your_openai_key
-OPENAI_MODEL=gpt-4o
-
-ANTHROPIC_API_KEY=your_anthropic_key
-ANTHROPIC_MODEL=claude-3-5-sonnet-latest
-
-GEMINI_API_KEY=your_gemini_key
-GEMINI_MODEL=gemini-3.5-flash
-GEMINI_FALLBACK_MODELS=gemini-2.5-flash,gemini-2.0-flash,gemini-1.5-flash
-PROVIDER_MAX_RETRIES=3
-PROVIDER_RETRY_BACKOFF_SECONDS=1.5
+cd openai_prompt_optimizer
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env        # add at least one API key
 ```
 
-`Auto Select Best Model` uses the first configured provider in this order: OpenAI, Anthropic, Gemini.
+## Run & test
 
-## Installation
+From the folder that **contains** `openai_prompt_optimizer/`:
 
 ```bash
-uv venv .venv
-uv pip install -r openai_prompt_optimizer/requirements.txt
+streamlit run openai_prompt_optimizer/app.py
+python -m pytest openai_prompt_optimizer/tests
 ```
 
-## Run
+Tests use a fake provider and make no network calls.
 
-From the project root:
+## Configuration
 
-```bash
-.venv/bin/streamlit run openai_prompt_optimizer/app.py
-```
+| Variable | Default |
+|---|---|
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | — |
+| `OPENAI_MODEL` | `gpt-4o` |
+| `ANTHROPIC_MODEL` | `claude-3-5-sonnet-latest` |
+| `GEMINI_MODEL` | `gemini-2.5-flash` |
+| `GEMINI_FALLBACK_MODELS` | `gemini-2.0-flash,gemini-1.5-flash` |
+| `PROVIDER_MAX_RETRIES` / `PROVIDER_RETRY_BACKOFF_SECONDS` | `3` / `1.5` |
 
-## Test
+## License
 
-```bash
-.venv/bin/python -m pytest openai_prompt_optimizer/tests
-```
-
-## Notes
-
-- Agents are provider-independent.
-- Provider selection uses a factory.
-- The workflow retries failed validation up to two times.
-- History uses Streamlit session state now and can be replaced with a database later.
+MIT

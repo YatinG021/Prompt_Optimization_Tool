@@ -1,55 +1,54 @@
-"""Streamlit UI input panel component implementation.
-
-This module provides render_input_panel, rendering the left UI column containing provider selection,
-prompt text input area, character count caption, and submit/clear action buttons.
-"""
+"""Left column: provider picker, prompt box, example prompts, actions."""
 
 from __future__ import annotations
 
+from typing import Callable
+
 import streamlit as st
 
-from openai_prompt_optimizer.config.settings import ProviderChoice
+from openai_prompt_optimizer.config.settings import PROVIDER_OPTIONS, ProviderChoice
 
-# List of provider selection options displayed in Streamlit selectbox
-PROVIDER_OPTIONS: list[ProviderChoice] = ["Auto Select Best Model", "OpenAI", "Anthropic", "Gemini"]
+EXAMPLES = {
+    "Email": "Write a product launch email for our AI notes app aimed at startup founders.",
+    "Code": "Build a Python FastAPI endpoint that uploads a CSV and returns summary stats.",
+    "Resume": "Improve my resume bullet points for a data analyst job.",
+}
 
 
-def render_input_panel(on_clear) -> tuple[str, ProviderChoice, bool]:
-    """Render prompt input text area, provider choice dropdown, and action buttons.
+def _use_example(text: str) -> None:
+    st.session_state.user_prompt = text
 
-    Args:
-        on_clear: Callable callback function invoked when user clicks 'Clear'.
 
-    Returns:
-        tuple[str, ProviderChoice, bool]: A 3-tuple containing:
-            - prompt (str): Text prompt entered by user.
-            - provider_choice (ProviderChoice): Selected provider choice string.
-            - optimize_clicked (bool): True if 'Optimize Prompt' button was clicked.
-    """
-    st.subheader("User Input")
+def render_input_panel(on_clear: Callable[[], None], available: list[str]) -> tuple[str, ProviderChoice, bool]:
+    st.markdown("#### ✍️ Your prompt")
 
-    # Render provider selection dropdown selectbox
     provider_choice = st.selectbox(
-        "LLM Provider",
+        "LLM provider",
         PROVIDER_OPTIONS,
-        index=0,
-        help="Auto Select uses the first configured API key in this order: OpenAI, Anthropic, Gemini.",
+        help="Auto Select uses the first configured key in this order: OpenAI → Anthropic → Gemini.",
     )
+    badges = " ".join(
+        f"<span class='key {'on' if p in available else 'off'}'>{'●' if p in available else '○'} {p}</span>"
+        for p in PROVIDER_OPTIONS[1:]
+    )
+    st.markdown(f"<div class='keys'>{badges}</div>", unsafe_allow_html=True)
 
-    # Render multiline prompt input text area bound to session state key 'user_prompt'
     prompt = st.text_area(
-        "Enter your prompt",
+        "Prompt",
         key="user_prompt",
-        height=280,
-        placeholder="Example: Write a better prompt for generating a product launch email for startup founders.",
+        height=240,
+        label_visibility="collapsed",
+        placeholder="Describe what you want the AI to do…",
     )
-    st.caption(f"{len(prompt)} characters")
+    st.caption(f"{len(prompt.split())} words · {len(prompt)} characters")
 
-    # Render side-by-side action buttons: Optimize Prompt and Clear
-    col_1, col_2 = st.columns(2)
-    with col_1:
-        optimize_clicked = st.button("Optimize Prompt", type="primary", use_container_width=True)
-    with col_2:
-        st.button("Clear", on_click=on_clear, use_container_width=True)
+    st.caption("Try an example:")
+    for col, (label, text) in zip(st.columns(len(EXAMPLES)), EXAMPLES.items()):
+        col.button(label, on_click=_use_example, args=(text,), use_container_width=True)
 
+    go, clear = st.columns([2, 1])
+    optimize_clicked = go.button(
+        "✨ Optimize Prompt", type="primary", use_container_width=True, disabled=not prompt.strip()
+    )
+    clear.button("Clear", on_click=on_clear, use_container_width=True)
     return prompt, provider_choice, optimize_clicked

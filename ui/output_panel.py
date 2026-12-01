@@ -1,9 +1,4 @@
-"""Streamlit UI output panel component implementation.
-
-This module provides render_output_panel, rendering the right UI column displaying
-the detected prompt category pill, optimized prompt code block, reasoning callout box,
-provider/model metadata, and TXT/JSON download buttons.
-"""
+"""Right column: metrics, optimized prompt, before/after, reasoning, exports."""
 
 from __future__ import annotations
 
@@ -15,53 +10,55 @@ from openai_prompt_optimizer.schemas import FinalResponse
 from openai_prompt_optimizer.services.export_service import ExportService
 
 
-def render_output_panel(result: FinalResponse | None, export_service: ExportService) -> None:
-    """Render optimization results, reasoning explanation, metadata, and export controls.
+def render_output_panel(result: FinalResponse | None, original: str, export_service: ExportService) -> None:
+    st.markdown("#### 🚀 Optimized result")
 
-    Args:
-        result: FinalResponse object containing prompt optimization results, or None if idle.
-        export_service: ExportService instance for generating download payload bytes.
-    """
-    st.subheader("Results")
-
-    # Display informative placeholder message when no result is available yet
     if result is None:
-        st.info("Enter a prompt and click Optimize Prompt.")
+        st.markdown(
+            "<div class='empty'>Your optimized prompt will appear here.<br>"
+            "Pick a provider, write a prompt, and hit <b>Optimize</b>.</div>",
+            unsafe_allow_html=True,
+        )
         return
 
-    # Render category badge pill
-    st.markdown("**Detected Category**")
-    st.markdown(f"<div class='category-pill'>{html.escape(result.category)}</div>", unsafe_allow_html=True)
+    valid = result.validation_status == "VALID"
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Category", result.category)
+    c2.metric("Provider", result.provider, result.model, delta_color="off")
+    c3.metric(
+        "Validation",
+        "✅ Passed" if valid else "⚠️ Best effort",
+        f"{result.attempts} attempt{'s' * (result.attempts > 1)}",
+        delta_color="off",
+    )
 
-    # Render optimized prompt in markdown code block with built-in copy button
-    st.markdown("**Optimized Prompt**")
-    st.code(result.optimized_prompt, language="markdown")
-    st.caption("Use the copy icon in the code block to copy the optimized prompt.")
+    optimized_tab, compare_tab = st.tabs(["Optimized prompt", "Before vs after"])
+    with optimized_tab:
+        st.code(result.optimized_prompt, language="markdown", wrap_lines=True)
+    with compare_tab:
+        before, after = st.columns(2)
+        before.caption(f"Before · {len(original.split())} words")
+        before.code(original or "—", language="markdown", wrap_lines=True)
+        after.caption(f"After · {len(result.optimized_prompt.split())} words")
+        after.code(result.optimized_prompt, language="markdown", wrap_lines=True)
 
-    # Render non-technical AI improvement reasoning callout box
-    st.markdown("**AI Reasoning**")
-    st.markdown(f"<div class='reasoning-box'>{html.escape(result.reasoning)}</div>", unsafe_allow_html=True)
+    st.markdown(
+        f"<div class='reasoning'><b>💡 Why it's better</b><br>{html.escape(result.reasoning)}</div>",
+        unsafe_allow_html=True,
+    )
 
-    # Display provider name, model identifier, and validation status metadata
-    st.markdown("**Provider**")
-    st.caption(f"{result.provider} | {result.model} | Validation: {result.validation_status}")
-
-    # Render side-by-side export download buttons for TXT and JSON
-    st.markdown("**Export**")
-    txt_col, json_col = st.columns(2)
-    with txt_col:
-        st.download_button(
-            "Download TXT",
-            data=export_service.txt_payload(result.optimized_prompt),
-            file_name=export_service.filename("txt"),
-            mime="text/plain",
-            use_container_width=True,
-        )
-    with json_col:
-        st.download_button(
-            "Download JSON",
-            data=export_service.json_payload(result.model_dump()),
-            file_name=export_service.filename("json"),
-            mime="application/json",
-            use_container_width=True,
-        )
+    txt, js = st.columns(2)
+    txt.download_button(
+        "⬇️ Download TXT",
+        export_service.txt_payload(result.optimized_prompt),
+        file_name=export_service.filename("txt"),
+        mime="text/plain",
+        use_container_width=True,
+    )
+    js.download_button(
+        "⬇️ Download JSON",
+        export_service.json_payload(result.model_dump()),
+        file_name=export_service.filename("json"),
+        mime="application/json",
+        use_container_width=True,
+    )

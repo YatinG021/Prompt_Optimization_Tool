@@ -1,249 +1,114 @@
-"""Main application entry point for the OpenAI Prompt Optimizer web interface.
-
-This module initializes Streamlit page configurations, applies custom CSS styles,
-manages session state, and orchestrates the user interface interaction with
-the underlying multi-agent prompt optimization service layer.
-"""
+"""Streamlit entry point: wires UI components to the PromptService pipeline."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
-# Dynamically resolve root project directory and prepend to Python sys.path
-# to ensure package imports like openai_prompt_optimizer resolution work correctly.
+# Allow `streamlit run openai_prompt_optimizer/app.py` from the parent folder.
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from openai_prompt_optimizer.providers.base_provider import ProviderError
-from openai_prompt_optimizer.services.export_service import ExportService
-from openai_prompt_optimizer.services.history_service import HistoryService
-from openai_prompt_optimizer.services.prompt_service import PromptService
-from openai_prompt_optimizer.ui.input_panel import render_input_panel
-from openai_prompt_optimizer.ui.output_panel import render_output_panel
-from openai_prompt_optimizer.ui.sidebar_history import render_sidebar_history
+from openai_prompt_optimizer.config.settings import get_settings  # noqa: E402
+from openai_prompt_optimizer.providers.base_provider import ProviderError  # noqa: E402
+from openai_prompt_optimizer.providers.provider_factory import ProviderFactory  # noqa: E402
+from openai_prompt_optimizer.services.export_service import ExportService  # noqa: E402
+from openai_prompt_optimizer.services.history_service import HistoryService  # noqa: E402
+from openai_prompt_optimizer.services.prompt_service import PromptService  # noqa: E402
+from openai_prompt_optimizer.ui.input_panel import render_input_panel  # noqa: E402
+from openai_prompt_optimizer.ui.output_panel import render_output_panel  # noqa: E402
+from openai_prompt_optimizer.ui.sidebar_history import render_sidebar_history  # noqa: E402
+from openai_prompt_optimizer.utils.logger import configure_logging  # noqa: E402
+
+st.set_page_config(page_title="Prompt Optimizer", page_icon="✨", layout="wide")
+
+CSS = """
+<style>
+.block-container { max-width: 1240px; padding-top: 2rem; }
+.hero { background: linear-gradient(120deg, #4f46e5, #7c3aed 55%, #db2777);
+        color: #fff; border-radius: 14px; padding: 26px 30px; margin-bottom: 20px; }
+.hero h1 { color: #fff; font-size: 2rem; margin: 0 0 4px; padding: 0; }
+.hero p { margin: 0 0 12px; opacity: .9; }
+.hero .flow span { display: inline-block; background: rgba(255,255,255,.18); border-radius: 999px;
+                   padding: 3px 11px; margin: 2px 4px 2px 0; font-size: .8rem; }
+.keys { margin: -6px 0 10px; font-size: .8rem; }
+.key { border-radius: 999px; padding: 2px 9px; margin-right: 6px; border: 1px solid; }
+.key.on { color: #16a34a; border-color: rgba(22,163,74,.4); background: rgba(22,163,74,.08); }
+.key.off { color: #9ca3af; border-color: rgba(156,163,175,.4); }
+.reasoning { border-left: 4px solid #7c3aed; background: rgba(124,58,237,.08);
+             border-radius: 8px; padding: 12px 16px; margin: 12px 0; line-height: 1.55; }
+.empty { text-align: center; padding: 70px 20px; opacity: .6; border: 2px dashed rgba(128,128,128,.3);
+         border-radius: 12px; }
+[data-testid="stMetricValue"] { font-size: 1.15rem; }
+</style>
+"""
+
+HERO = """
+<div class="hero">
+  <h1>✨ Prompt Optimizer</h1>
+  <p>Turn rough ideas into structured, high-performing prompts for any LLM.</p>
+  <div class="flow"><span>1 · Analyze</span><span>2 · Optimize</span><span>3 · Validate</span>
+  <span>4 · Explain</span><span>5 · Export</span></div>
+</div>
+"""
 
 
-# Configure initial Streamlit web page metadata and layout structure
-st.set_page_config(
-    page_title="OpenAI Prompt Optimizer",
-    page_icon="PO",
-    layout="wide",
-)
-
-
-def init_state() -> None:
-    """Initialize default state variables within Streamlit's session state object.
-
-    Ensures that keys for user input, optimization results, and run history
-    exist prior to UI component rendering.
-    """
-    defaults: dict[str, Any] = {
-        "user_prompt": "",
-        "result": None,
-        "history": [],
-    }
-    # Loop over default keys and initialize missing state entries
-    for key, value in defaults.items():
-        if key not in st.session_state:
-            st.session_state[key] = value
-
-
-def apply_styles() -> None:
-    """Inject custom CSS rules into the Streamlit application DOM.
-
-    Applies modern styling for panels, typography, status pills, text areas,
-    and download buttons to elevate the aesthetic quality of the UI.
-    """
-    st.markdown(
-        """
-        <style>
-        .stApp {
-            background: #f6f7fb;
-            color: #111827;
-        }
-        .main .block-container {
-            max-width: 1180px;
-            padding-top: 28px;
-            padding-bottom: 40px;
-        }
-        .header {
-            background: #ffffff;
-            border: 1px solid #d9dee8;
-            border-radius: 8px;
-            padding: 22px 24px;
-            margin-bottom: 18px;
-        }
-        .header h1 {
-            font-size: 32px;
-            margin: 0 0 6px 0;
-            color: #111827;
-        }
-        .header p {
-            margin: 0;
-            color: #4b5563;
-            font-size: 16px;
-        }
-        .panel {
-            background: #ffffff;
-            border: 1px solid #d9dee8;
-            border-radius: 8px;
-            padding: 18px;
-            margin-bottom: 16px;
-        }
-        .category-pill {
-            display: inline-block;
-            background: #e0f2fe;
-            color: #075985;
-            border: 1px solid #7dd3fc;
-            border-radius: 6px;
-            padding: 8px 12px;
-            font-weight: 700;
-            margin-bottom: 14px;
-        }
-        .reasoning-box {
-            background: #f0fdf4;
-            color: #14532d;
-            border: 1px solid #86efac;
-            border-radius: 8px;
-            padding: 14px;
-            line-height: 1.55;
-            margin-bottom: 12px;
-        }
-        div[data-testid="stTextArea"] textarea {
-            border-radius: 8px;
-            line-height: 1.5;
-            font-size: 15px;
-        }
-        div[data-testid="stButton"] button,
-        div[data-testid="stDownloadButton"] button {
-            border-radius: 8px;
-            font-weight: 600;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_header() -> None:
-    """Render the application top header banner with title and tagline."""
-    st.markdown(
-        """
-        <div class="header">
-            <h1>OpenAI Prompt Optimizer</h1>
-            <p>Transform ordinary prompts into powerful AI-ready prompts.</p>
-        </div>
-        """,
-        unsafe_allow_html=True,
+@st.cache_resource
+def get_services() -> tuple[PromptService, HistoryService, ExportService, ProviderFactory]:
+    configure_logging()
+    settings = get_settings()
+    factory = ProviderFactory(settings)
+    return (
+        PromptService(settings=settings, provider_factory=factory),
+        HistoryService(settings.max_history_items),
+        ExportService(),
+        factory,
     )
 
 
 def clear_input() -> None:
-    """Clear prompt text and reset optimization result in session state.
-
-    This function serves as a callback when the user clicks the 'Clear' button.
-    """
-    st.session_state.user_prompt = ""
-    st.session_state.result = None
-
-
-@st.cache_resource
-def get_prompt_service() -> PromptService:
-    """Retrieve or initialize a cached singleton instance of PromptService.
-
-    Returns:
-        PromptService: Core workflow orchestrator instance.
-    """
-    return PromptService()
-
-
-@st.cache_resource
-def get_history_service() -> HistoryService:
-    """Retrieve or initialize a cached singleton instance of HistoryService.
-
-    Returns:
-        HistoryService: Service responsible for managing session history items.
-    """
-    return HistoryService()
-
-
-@st.cache_resource
-def get_export_service() -> ExportService:
-    """Retrieve or initialize a cached singleton instance of ExportService.
-
-    Returns:
-        ExportService: Service responsible for generating export payloads.
-    """
-    return ExportService()
+    st.session_state.update(user_prompt="", result=None, result_prompt="")
 
 
 def main() -> None:
-    """Main execution function for building and running the Streamlit app lifecycle.
+    for key, default in {"user_prompt": "", "result": None, "result_prompt": "", "history": []}.items():
+        st.session_state.setdefault(key, default)
 
-    Handles layout structure, widget rendering, event triggers on submission,
-    invokes backend services, catches errors, and renders optimization output.
-    """
-    # Initialize application state variables and custom CSS formatting
-    init_state()
-    apply_styles()
-    
-    # Render left sidebar displaying historical prompt optimization runs
-    render_sidebar_history(st.session_state.history)
-    
-    # Render top header section
-    render_header()
+    prompt_service, history_service, export_service, factory = get_services()
+    st.markdown(CSS + HERO, unsafe_allow_html=True)
 
-    # Instantiate cached service layers
-    prompt_service = get_prompt_service()
-    history_service = get_history_service()
-    export_service = get_export_service()
+    left, right = st.columns(2, gap="large")
+    with left, st.container(border=True):
+        prompt, provider_choice, optimize_clicked = render_input_panel(clear_input, factory.available())
 
-    # Create a 2-column wide layout grid for side-by-side Input and Output panels
-    left_col, right_col = st.columns([1, 1], gap="large")
-
-    # Render left panel: User prompt input text area and controls
-    with left_col:
-        st.markdown('<div class="panel">', unsafe_allow_html=True)
-        prompt, provider_choice, optimize_clicked = render_input_panel(on_clear=clear_input)
-        st.markdown("</div>", unsafe_allow_html=True)
-
-    # Process prompt optimization workflow upon user click event
     if optimize_clicked:
-        try:
-            # Display loading spinner while multi-agent workflow executes
-            with st.spinner("Agents are analyzing and optimizing your prompt..."):
-                # Execute multi-agent prompt optimization workflow
-                result = prompt_service.optimize(prompt=prompt, provider_choice=provider_choice)
-                
-                # Store latest final result in session state
-                st.session_state.result = result
-                
-                # Prepend new optimization result to history list
+        with left, st.status("Agents at work…", expanded=True) as status:
+            try:
+                result = prompt_service.optimize(prompt=prompt, provider_choice=provider_choice, on_step=st.write)
+                st.session_state.update(result=result, result_prompt=prompt)
                 st.session_state.history = history_service.add_item(
                     st.session_state.history,
                     original_prompt=prompt,
                     category=result.category,
                     optimized_prompt=result.optimized_prompt,
                 )
-        except (ProviderError, ValueError) as exc:
-            # Display expected provider runtime errors or input validation errors
-            st.error(str(exc))
-        except Exception as exc:
-            # Catch and display any unhandled unexpected exceptions
-            st.error(f"Unexpected error: {exc}")
+                status.update(label="Done", state="complete", expanded=False)
+            except (ProviderError, ValueError) as exc:
+                status.update(label="Failed", state="error")
+                st.error(str(exc))
+            except Exception as exc:  # noqa: BLE001
+                status.update(label="Failed", state="error")
+                st.error(f"Unexpected error: {exc}")
 
-    # Render right panel: Output view showing category, optimized prompt, reasoning, and export
-    with right_col:
-        st.markdown('<div class="panel">', unsafe_allow_html=True)
-        render_output_panel(st.session_state.result, export_service)
-        st.markdown("</div>", unsafe_allow_html=True)
+    with right, st.container(border=True):
+        render_output_panel(st.session_state.result, st.session_state.result_prompt, export_service)
+
+    # Rendered last so a run that just finished already appears in the list.
+    render_sidebar_history(st.session_state.history)
 
 
-# Execute main application when invoked directly
 if __name__ == "__main__":
     main()

@@ -1,8 +1,4 @@
-"""Prompt category analyzer agent implementation.
-
-This module provides PromptCategoryAnalyzerAgent, which scans raw user prompts using
-keyword matching heuristics to classify prompts into functional domain categories.
-"""
+"""Classifies a prompt into a domain category via keyword scoring (no LLM call)."""
 
 from __future__ import annotations
 
@@ -10,12 +6,6 @@ from openai_prompt_optimizer.schemas import CategoryResult
 
 
 class PromptCategoryAnalyzerAgent:
-    """Agent responsible for classifying user prompts into functional domain categories.
-
-    Uses keyword dictionary heuristics to score and select the best matching category.
-    """
-
-    # Keyword mapping dictionary for domain categorization scoring
     CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "Coding": ("code", "function", "python", "javascript", "api", "build", "implement"),
         "Debugging": ("debug", "bug", "error", "fix", "traceback", "exception", "crash"),
@@ -31,25 +21,7 @@ class PromptCategoryAnalyzerAgent:
     }
 
     def run(self, prompt: str) -> CategoryResult:
-        """Analyze prompt text and determine the highest-scoring category.
-
-        Args:
-            prompt: User raw prompt text.
-
-        Returns:
-            CategoryResult: Pydantic model containing detected category string.
-        """
-        # Convert prompt to lowercase for case-insensitive matching
-        normalized = prompt.lower()
-        best_category = "General Purpose"
-        best_score = 0
-
-        # Score prompt against keyword sets for each domain category
-        for category, keywords in self.CATEGORY_KEYWORDS.items():
-            score = sum(1 for keyword in keywords if keyword in normalized)
-            # Update best matching category if current score is strictly higher
-            if score > best_score:
-                best_category = category
-                best_score = score
-
-        return CategoryResult(category=best_category)
+        text = prompt.lower()
+        scores = {cat: sum(k in text for k in kws) for cat, kws in self.CATEGORY_KEYWORDS.items()}
+        best = max(scores, key=scores.get)  # first category wins ties
+        return CategoryResult(category=best if scores[best] else "General Purpose")
